@@ -71,6 +71,11 @@ if(NCMDUMP_BUILD_SHARED)
   endif()
 endif()
 
+option(NCMDUMP_BUILD_GUI "Build the KerneTile desktop app" OFF)
+if(NCMDUMP_BUILD_GUI)
+  add_subdirectory(src/gui)
+endif()
+
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
