@@ -70,3 +70,7 @@ if(NCMDUMP_BUILD_SHARED)
     install(FILES include/ncmdump/libncmdump.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} RENAME ncmdump)
   endif()
 endif()
+
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()
