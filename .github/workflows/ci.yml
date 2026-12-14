@@ -1,0 +1,78 @@
+name: CI
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libutfcpp-dev zlib1g-dev nlohmann-json3-dev libcxxopts-dev
+          # Ubuntu 24.04 ships TagLib 1.x. Install a verified 2.x system package from source.
+          curl -fsSL --retry 3 https://github.com/taglib/taglib/archive/v2.0.2.tar.gz -o taglib.tar.gz
+          echo '79f333dbe8ed44076010e33803e3418410516df4b70203962bbefea81ce0a6989a54a9791022488e64f1876573580cbe93920da4b2a7277d6a3f48c946e518fc  taglib.tar.gz' | sha512sum -c -
+          tar xzf taglib.tar.gz
+          cmake -S taglib-2.0.2 -B tag-build -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build tag-build --parallel 3
+          sudo cmake --install tag-build
+          sudo ldconfig
+      - name: Install Homebrew dependencies
+        if: runner.os == 'macOS'
+        run: brew install taglib nlohmann-json cxxopts
+      - name: Configure without vcpkg
+        if: runner.os != 'Windows'
+        run: env -u VCPKG_ROOT -u CMAKE_TOOLCHAIN_FILE cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNCMDUMP_BUILD_SHARED=ON -DCMAKE_INSTALL_LIBDIR=lib
+      - name: Configure with vcpkg
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+      - name: Build and test
+        shell: bash
+        run: |
+          cmake --build build --config Release --parallel 3
+          ctest --test-dir build -C Release --output-on-failure
+          cmake --install build --config Release --prefix stage
+          stage/bin/ncmdump -o stage test/test.ncm
+          test -s stage/test.flac
+      - name: Compile and run a consumer of the installed library
+        if: runner.os != 'Windows'
+        run: |
+          c++ -std=c++20 -Istage/include tests/installed.cpp -Lstage/lib -lncmdump -Wl,-rpath,"$PWD/stage/lib" -o stage/consumer
+          stage/consumer test/test.ncm
+      - name: Test optional desktop app
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get install -y libpango1.0-dev libx11-dev libxi-dev libwayland-dev wayland-protocols libxkbcommon-dev
+          fi
+          cmake -S . -B build -DNCMDUMP_BUILD_GUI=ON
+          cmake --build build --config Release --parallel 3 --target ncmdump-gui gui_tests
+          ctest --test-dir build -C Release --output-on-failure -R '^gui$' --no-tests=error
+      - name: Verify C# interop
+        if: runner.os == 'Windows'
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /out:stage\bin\demo.exe example\csharp\Program.cs example\csharp\NeteaseCrypt.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item test/test.ncm stage/demo.ncm
+          stage/bin/demo.exe stage/demo.ncm
+          if ($LASTEXITCODE -or (Get-FileHash stage/demo.flac).Hash -ne (Get-FileHash stage/test.flac).Hash) { throw 'DLL output mismatch' }
+          Move-Item stage/bin/demo.exe stage/demo.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ncmdump-${{ matrix.os }}
+          path: stage/bin
+          if-no-files-found: error

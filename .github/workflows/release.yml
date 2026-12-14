@@ -1,0 +1,122 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.event.deleted == false
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      prerelease: ${{ steps.parse.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: parse
+        run: bash .github/scripts/version.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: version
+    if: needs.version.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, platform: windows, arch: x64, triplet: x64-windows-static}
+          - {os: windows-11-arm, platform: windows, arch: arm64, triplet: arm64-windows-static}
+          - {os: ubuntu-22.04, platform: linux, arch: x64, triplet: x64-linux}
+          - {os: ubuntu-22.04-arm, platform: linux, arch: arm64, triplet: arm64-linux}
+          - {os: macos-15-intel, platform: macos, arch: x64, triplet: x64-osx}
+          - {os: macos-15, platform: macos, arch: arm64, triplet: arm64-osx}
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      PLATFORM: ${{ matrix.platform }}
+      TRIPLET: ${{ matrix.triplet }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: a62ce77d56ee07513b4b67de1ec2daeaebfae51a
+          path: tools/vcpkg
+          persist-credentials: false
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: |
+          ./tools/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $platform = if ($env:ARCH -eq 'arm64') { 'ARM64' } else { 'x64' }
+          cmake -S . -B build -A $platform "-DCMAKE_TOOLCHAIN_FILE=tools/vcpkg/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=$env:TRIPLET" "-DNCMDUMP_VERSION=$env:VERSION" -DNCMDUMP_BUILD_GUI=ON
+      - name: Configure Unix
+        if: runner.os != 'Windows'
+        run: |
+          if [[ "$PLATFORM" == linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y libpango1.0-dev libx11-dev libxi-dev libwayland-dev wayland-protocols libxkbcommon-dev
+          fi
+          if [[ "$TRIPLET" == arm64-linux ]]; then
+            export VCPKG_FORCE_SYSTEM_BINARIES=1
+          fi
+          ./tools/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=tools/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET="$TRIPLET" -DNCMDUMP_VERSION="$VERSION" -DNCMDUMP_BUILD_GUI=ON
+      - name: Build, test and install
+        shell: bash
+        run: |
+          cmake --build build --config Release --parallel 3
+          ctest --test-dir build -C Release --output-on-failure
+          cmake --install build --config Release --prefix stage
+      - name: Package and check binaries
+        shell: bash
+        run: bash .github/scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [version, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/releases
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Publish the complete set
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          for kind in cli gui; do
+            for arch in x64 arm64; do
+              test -s "ncmdump-$kind-$VERSION-windows-$arch.zip"
+              for os in linux macos; do
+                test -s "ncmdump-$kind-$VERSION-$os-$arch.tar.gz"
+              done
+            done
+          done
+          sha256sum ncmdump-* > SHA256SUMS
+          flags=()
+          notes="../docs/releases/$GITHUB_REF_NAME.md"
+          if [[ -s "$notes" ]]; then flags+=(--notes "$(cat "$notes")"); fi
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ncmdump-* SHA256SUMS
