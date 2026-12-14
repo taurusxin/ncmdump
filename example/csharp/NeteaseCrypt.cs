@@ -1,74 +1,43 @@
-﻿using System;
+using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace libncmdump_demo_cli
 {
-    /// <summary>
-    /// NeteaseCrypt C# Wrapper
-    /// </summary>
-    class NeteaseCrypt
+    sealed class NeteaseCrypt : IDisposable
     {
-        const string DLL_PATH = "libncmdump.dll";
+        private const string Library = "libncmdump.dll";
+        private IntPtr handle;
 
-        [DllImport(DLL_PATH, CallingConvention = CallingConvention.Cdecl)]
-        private static extern IntPtr CreateNeteaseCrypt(IntPtr path);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr CreateNeteaseCrypt(byte[] path);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int Dump(IntPtr handle, byte[] folder);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void FixMetadata(IntPtr handle);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void DestroyNeteaseCrypt(IntPtr handle);
 
-        [DllImport(DLL_PATH, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int Dump(IntPtr NeteaseCrypt, IntPtr outputPath);
-
-        [DllImport(DLL_PATH, CallingConvention = CallingConvention.Cdecl)]
-        private static extern void FixMetadata(IntPtr NeteaseCrypt);
-
-        [DllImport(DLL_PATH, CallingConvention = CallingConvention.Cdecl)]
-        private static extern void DestroyNeteaseCrypt(IntPtr NeteaseCrypt);
-
-        private IntPtr NeteaseCryptClass = IntPtr.Zero;
-
-        /// <summary>
-        /// 创建 NeteaseCrypt 类的实例。
-        /// </summary>
-        /// <param name="FileName">网易云音乐 ncm 加密文件路径</param>
-        public NeteaseCrypt(string FileName)
+        private static byte[] Utf8(string path)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(FileName);
-
-            IntPtr inputPtr = Marshal.AllocHGlobal(bytes.Length + 1);
-            Marshal.Copy(bytes, 0, inputPtr, bytes.Length);
-            Marshal.WriteByte(inputPtr, bytes.Length, 0);
-
-            NeteaseCryptClass = CreateNeteaseCrypt(inputPtr);
+            return Encoding.UTF8.GetBytes(path + "\0");
         }
 
-        /// <summary>
-        /// 启动转换过程。
-        /// </summary>
-        /// <param name="OutputPath">指定一个路径输出，如果为空，则输出到原路径</param>
-        /// <returns>返回一个整数，指示转储过程的结果。如果成功，返回0；如果失败，返回1。</returns>
-        public int Dump(string OutputPath)
+        public NeteaseCrypt(string fileName)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(OutputPath);
-
-            IntPtr outputPtr = Marshal.AllocHGlobal(bytes.Length + 1);
-            Marshal.Copy(bytes, 0, outputPtr, bytes.Length);
-            Marshal.WriteByte(outputPtr, bytes.Length, 0);
-
-            return Dump(NeteaseCryptClass, outputPtr);
+            handle = CreateNeteaseCrypt(Utf8(fileName));
+            if (handle == IntPtr.Zero)
+                throw new ArgumentException("Cannot open NCM file", "fileName");
         }
 
-        /// <summary>
-        /// 修复音乐文件元数据。
-        /// </summary>
-        public void FixMetadata()
+        public int Dump(string outputPath) { return Dump(handle, Utf8(outputPath)); }
+        public void FixMetadata() { FixMetadata(handle); }
+        public void Destroy() { Dispose(); }
+        public void Dispose()
         {
-            FixMetadata(NeteaseCryptClass);
-        }
-
-        /// <summary>
-        /// 销毁 NeteaseCrypt 类的实例。
-        /// </summary>
-        public void Destroy()
-        {
-            DestroyNeteaseCrypt(NeteaseCryptClass);
+            if (handle == IntPtr.Zero) return;
+            DestroyNeteaseCrypt(handle);
+            handle = IntPtr.Zero;
         }
     }
 }
