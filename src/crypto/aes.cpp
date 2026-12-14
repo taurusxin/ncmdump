@@ -1,7 +1,7 @@
 #include "aes.h"
 
-unsigned char AES::sBox[] = 
-{ //  0    1    2    3    4    5    6    7    8    9    a    b    c    d    e    f 
+unsigned char AES::sBox[] =
+{ //  0    1    2    3    4    5    6    7    8    9    a    b    c    d    e    f
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76, //0
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0, //1
     0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15, //2
@@ -41,19 +41,6 @@ unsigned char AES::invSBox[] =
 
 unsigned char AES::rcon[] = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36 };
 
-AES::AES()
-{
-    //If no key is input,use the default key
-    unsigned char key[16] = {
-        0x0f, 0x15, 0x71, 0xc9,
-        0x47, 0xd9, 0xe8, 0x59,
-        0x0c, 0xb7, 0xad, 0xd6,
-        0xaf, 0x7f, 0x67, 0x98
-    };
-    setKey(key);
-    keyExpansion();
-}
-
 AES::AES(const unsigned char *key){
     setKey(key);
     keyExpansion();
@@ -67,7 +54,7 @@ void AES::setKey(const unsigned char key[]){
 }
 
 void AES::keyExpansion() {
-    //the first mNk words will be filled in mW derictly 
+    //the first mNk words will be filled in mW derictly
     for (int i = 0; i < mNk; i++){
         for (int j = 0; j < 4; j++){
             //arranged vertically
@@ -87,7 +74,7 @@ void AES::keyExpansion() {
         if(i%mNk == 0){
             rotWord(pre_w);
             subWord(pre_w);
-            pre_w[0] = pre_w[0] ^= rcon[i / mNk - 1];
+            pre_w[0] ^= rcon[i / mNk - 1];
         }
         else if ((mNk>6)&&(i%mNk==4)){
             subWord(pre_w);
@@ -298,8 +285,4 @@ void AES::getKeyAt(unsigned char key[][4], int index){
             key[j][i-index*4] = mW[i][j];
         }
     }
-}
-
-AES::~AES()
-{
 }

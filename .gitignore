@@ -1,5 +1,5 @@
 *.exe
-ncmdump
+/ncmdump
 
 .vscode
 .idea

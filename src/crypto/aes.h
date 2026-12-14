@@ -1,15 +1,12 @@
-﻿#pragma once
+#pragma once
 
 #include <string.h>
-#include <stdio.h>
 
 class AES
 {
 
 public:
-    AES();
     AES(const unsigned char *key);
-    virtual ~AES();
     void encrypt(const unsigned char data[16], unsigned char out[16]);
     void decrypt(const unsigned char data[16], unsigned char out[16]);
 

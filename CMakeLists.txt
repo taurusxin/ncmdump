@@ -1,88 +1,72 @@
-﻿cmake_minimum_required(VERSION 3.14)
+cmake_minimum_required(VERSION 3.21)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" manifest)
+string(JSON default_version GET "${manifest}" version)
+project(ncmdump VERSION ${default_version} LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
+include(GNUInstallDirs)
+include(CTest)
 
-project(ncmdump LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-find_package(ZLIB)
-find_package(TagLib REQUIRED)
+if(NOT DEFINED NCMDUMP_VERSION)
+  set(NCMDUMP_VERSION "${PROJECT_VERSION}")
+endif()
+if(NOT NCMDUMP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-(alpha|beta|rc)[.][0-9]+)?$")
+  message(FATAL_ERROR "Invalid NCMDUMP_VERSION")
+endif()
 
 if(MSVC)
-  add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
-endif()
-
-FILE(GLOB COMMON_HEADERS src/include/*.h)
-FILE(GLOB COMMON_SOURCES src/ncmcrypt.cpp src/utils/*.cpp)
-FILE(GLOB EXECUTABLE_SOURCES src/main.cpp)
-FILE(GLOB LIBRARY_HEADERS src/lib/libncmdump.h)
-FILE(GLOB LIBRARY_SOURCES src/lib/*.cpp)
-FILE(GLOB WIN_SOURCES src/platform/win32_init.cpp)
-
-if(WIN32)
-  # windows executable
-  add_executable(ncmdump_exec
-    ${COMMON_HEADERS}
-    ${COMMON_SOURCES}
-    ${EXECUTABLE_SOURCES}
-    ${WIN_SOURCES}
-  )
-
-  # windows library
-  add_library(ncmdump_lib SHARED
-    ${COMMON_HEADERS}
-    ${COMMON_SOURCES}
-    ${LIBRARY_HEADERS}
-    ${LIBRARY_SOURCES}
-    ${WIN_SOURCES}
-  )
-
-  target_include_directories(ncmdump_lib PRIVATE src/include)
-  set_target_properties(ncmdump_lib PROPERTIES OUTPUT_NAME "libncmdump")
-  target_link_libraries(ncmdump_lib TagLib::tag)
-
-  # msvc 需要额外调整编译选项
-  if(MSVC)
-    # 强制所有配置（Debug/Release 等）使用静态 C 运行时库
-    foreach(flag_var
-      CMAKE_CXX_FLAGS
-      CMAKE_C_FLAGS
-      CMAKE_CXX_FLAGS_DEBUG
-      CMAKE_CXX_FLAGS_RELEASE
-    )
-      if(${flag_var})
-        string(REPLACE "/MD" "/MT" ${flag_var} "${${flag_var}}")
-      endif()
-    endforeach()
+  add_compile_options(/utf-8 /permissive-)
+  if(VCPKG_TARGET_TRIPLET MATCHES "-windows-static$")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
-
-else()
-  # linux / macOS executable
-  add_executable(ncmdump_exec
-    ${COMMON_HEADERS}
-    ${COMMON_SOURCES}
-    ${EXECUTABLE_SOURCES}
-  )
 endif()
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# all executable target
-set_target_properties(ncmdump_exec PROPERTIES OUTPUT_NAME "ncmdump")
-target_include_directories(ncmdump_exec PRIVATE src/include)
+find_package(ZLIB QUIET)
+find_package(TagLib 2 CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(cxxopts 3 CONFIG REQUIRED)
 
-# executable link to taglib
-target_link_libraries(ncmdump_exec TagLib::tag)
+add_library(ncmdump_core STATIC
+  src/core/converter.cpp
+  src/core/reader.cpp
+  src/core/metadata.cpp
+  src/crypto/aes.cpp
+  src/crypto/cipher.cpp
+  src/io/transaction.cpp)
+target_compile_features(ncmdump_core PUBLIC cxx_std_20)
+target_include_directories(ncmdump_core PUBLIC src)
+target_link_libraries(ncmdump_core PRIVATE TagLib::tag nlohmann_json::nlohmann_json)
 
-include(GNUInstallDirs)
+add_executable(ncmdump src/cli/main.cpp)
+target_compile_definitions(ncmdump PRIVATE NCMDUMP_VERSION="${NCMDUMP_VERSION}")
+target_link_libraries(ncmdump PRIVATE ncmdump_core cxxopts::cxxopts)
+install(TARGETS ncmdump RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(WIN32)
-  install(TARGETS ncmdump_exec ncmdump_lib
-    BUNDLE DESTINATION .
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-  )
-else()
-  install(TARGETS ncmdump_exec
-    BUNDLE DESTINATION .
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-  )
+  target_sources(ncmdump PRIVATE src/platform/windows.cpp)
+  if(MINGW)
+    target_link_options(ncmdump PRIVATE -municode)
+  endif()
+endif()
+
+option(NCMDUMP_BUILD_SHARED "Build and install the shared C API" ${WIN32})
+if(NCMDUMP_BUILD_SHARED)
+  set_target_properties(ncmdump_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  add_library(ncmdump_lib SHARED src/dll/api.cpp)
+  if(WIN32)
+    set_target_properties(ncmdump_lib PROPERTIES PREFIX "" OUTPUT_NAME libncmdump)
+  else()
+    set_target_properties(ncmdump_lib PROPERTIES OUTPUT_NAME ncmdump)
+  endif()
+  target_compile_definitions(ncmdump_lib PRIVATE NCMDUMP_EXPORTS)
+  target_include_directories(ncmdump_lib PUBLIC include)
+  target_link_libraries(ncmdump_lib PRIVATE ncmdump_core)
+  install(TARGETS ncmdump_lib RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  if(WIN32)
+    install(FILES include/ncmdump/libncmdump.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/ncmdump)
+  else()
+    install(FILES include/ncmdump/libncmdump.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} RENAME ncmdump)
+  endif()
 endif()
