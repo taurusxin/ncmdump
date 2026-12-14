@@ -119,4 +119,4 @@ jobs:
           notes="../docs/releases/$GITHUB_REF_NAME.md"
           if [[ -s "$notes" ]]; then flags+=(--notes "$(cat "$notes")"); fi
           if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease --latest=false); fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ncmdump-* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ncmdump-* SHA256SUMS

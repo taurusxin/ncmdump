@@ -20,6 +20,8 @@
 
 ### 图形界面
 
+![ncmdump-gui](assets/screenshots/ncmdump-gui.png)
+
 在 [Releases](https://github.com/taurusxin/ncmdump/releases) 选择对应系统和架构的 `ncmdump-gui-*`，解压后启动 `ncmdump-gui`。GUI 可独立运行。Linux 桌面需要 Pango、X11 或 Wayland，并安装 Zenity 或 KDialog 以选择文件。
 
 1. 点击「添加文件」或「浏览文件」，可一次选中多个 NCM 文件。
